@@ -145,8 +145,13 @@ Hooks in upstream files (small, marked `// WIDE HOOK`):
 | `video.json`, `interact.json` | slots 2 and 3; "View size" list (persist) |
 
 Resource estimate: shadow VRAM 16 M10K, line buffers 2, line table 1, colour LUT 1, OAM
-shadow in MLABs: about 20 M10K and 1-2k ALMs. The current core's M10K use is unknown until
-the first build; check the fit report before anything else.
+shadow in MLABs: about 20 M10K and 1-2k ALMs.
+
+First fit of the fork (wide-video-test, Quartus 25.1 Lite, 2026-11-30): M10K 279/308 (29 free),
+ALMs 9,561/18,480 (52%), DSP 11/66, PLLs 2/4. So the ~20 M10K fits with under 10 spare.
+Reserve lever: `lcd.v` declares `vbuffer[32768]` x 15 bits for 23,040 used entries; sizing it
+to 24,576 would free roughly 14-15 M10K. That edits an upstream file and needs a check that the
+write pointer never passes 23,040, so use it only if the budget runs out (e.g. for sprites).
 
 ## 10. Proving Native is identical
 

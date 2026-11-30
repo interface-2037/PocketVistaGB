@@ -481,7 +481,7 @@ end
 
 reg [31:0] boot_settings = 32'h0;
 reg [31:0] run_settings  = 32'h0;
-reg [31:0] wide_settings = 32'h0; // WIDE HOOK: [1:0] view size, [3:2] shape
+reg [31:0] wide_settings = 32'h0; // WIDE HOOK: [1:0] view size, [3:2] shape, [4] hide stale scenery
 logic [31:0] int_bridge_read_data;
 
 always_ff @(posedge clk_74a) begin
@@ -986,6 +986,8 @@ wire [511:0] wide_bgpd;
 wire         wide_cgb_mode;
 wire [12:0]  wide_vram_addr;
 wire [7:0]   wide_vram_q0, wide_vram_q1;
+wire         wide_map_wr;
+wire [10:0]  wide_map_addr;
 wire [14:0]  wide_vb_addr, wide_vb_q;
 reg          wide_active = 1'b0; // wide output selected (changes at frame start)
 
@@ -1081,7 +1083,9 @@ gb gb
   .wide_cgb_mode          ( wide_cgb_mode           ), // WIDE HOOK
   .wide_vram_addr         ( wide_vram_addr          ), // WIDE HOOK
   .wide_vram_q0           ( wide_vram_q0            ), // WIDE HOOK
-  .wide_vram_q1           ( wide_vram_q1            )  // WIDE HOOK
+  .wide_vram_q1           ( wide_vram_q1            ), // WIDE HOOK
+  .wide_map_wr            ( wide_map_wr             ), // WIDE HOOK
+  .wide_map_addr          ( wide_map_addr           )  // WIDE HOOK
 );
 
 // Sound
@@ -1283,6 +1287,9 @@ gbw_top wide (
   .vram_addr      ( wide_vram_addr       ),
   .vram_q0        ( wide_vram_q0         ),
   .vram_q1        ( wide_vram_q1         ),
+  .map_wr         ( wide_map_wr          ),
+  .map_addr       ( wide_map_addr        ),
+  .filter_en      ( wide_settings[4]     ),
   .clk_ram        ( clk_ram              ),
   .sync_vs        ( video_vs_gb          ),
   .docked_req     ( wide_docked_req      ),

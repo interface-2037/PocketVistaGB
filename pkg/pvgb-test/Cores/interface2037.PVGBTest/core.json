@@ -6,10 +6,10 @@
         "gbc"
       ],
       "shortname": "PVGBTest",
-      "description": "PocketVistaGB wide renderer prototype (test build)",
+      "description": "PocketVistaGB wide renderer prototype with stale scenery filter (test build)",
       "author": "interface2037",
       "url": "https://github.com/interface-2037/PocketVistaGB",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "date_release": "2026-11-30"
     },
     "framework": {

@@ -19,7 +19,11 @@ module gbw_line_regs (
 
   input  logic [7:0] rd_addr,     // 1-cycle read latency
   output logic [7:0] rd_scx, rd_scy, rd_lcdc, rd_bgp, rd_ws,
-  output logic       rd_valid
+  output logic       rd_valid,
+
+  // one pulse per committed line, with the values just stored (for gbw_cell_age)
+  output logic       done,
+  output logic [7:0] done_ly, done_scx, done_scy, done_lcdc, done_ws
 );
   logic [39:0] table_mem [0:143];
   logic        valid_mem [0:143];
@@ -31,6 +35,7 @@ module gbw_line_regs (
   wire [7:0] ws_now = (wx < 8'd7) ? 8'd0 : wx - 8'd7;
 
   always_ff @(posedge clk) begin
+    done <= 1'b0;
     if (ce) begin
       mode3_d <= mode3;
       win_d   <= window_ena;
@@ -45,6 +50,9 @@ module gbw_line_regs (
       if (~mode3 & mode3_d & ly < 8'd144) begin   // mode 3 ends: commit
         table_mem[ly] <= {cap_scx, cap_scy, cap_lcdc, cap_bgp, cap_ws};
         valid_mem[ly] <= lcd_on;
+        done      <= 1'b1;
+        done_ly   <= ly;
+        {done_scx, done_scy, done_lcdc, done_ws} <= {cap_scx, cap_scy, cap_lcdc, cap_ws};
       end
     end
   end

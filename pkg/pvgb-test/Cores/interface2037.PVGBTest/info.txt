@@ -3,3 +3,4 @@ Based on budude2's openFPGA GBC core (GPL-3.0), itself ported from the MiSTer Ga
 Menu > View size: Native (original picture), Medium, Full.
 Menu > Screen shape: Auto (follows the dock), Handheld 10:9 (320x288), TV 16:9 (384x216).
 The extra area shows scenery only; sprites and the HUD stay inside the original screen.
+Menu > Hide stale scenery: on = margin tiles show only if they were on screen in the last 2 s or the game wrote them in the last 4 s.

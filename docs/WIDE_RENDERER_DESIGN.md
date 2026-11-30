@@ -101,6 +101,23 @@ one file; tune them after the game tests (generic mode looked clean near 192x176
 Cost: about 384 + 49 tiles x 4 = 580 clk_sys cycles per output row worst case; the budget is
 1064 (one output line), so it renders row n+1 while row n is shown.
 
+## 6b. Stale scenery filter (`gbw_cell_age.sv`, v0.3.0)
+
+First hardware run (v0.2.0, SML2 at Medium): no bugs, but margins full of cells left over
+from earlier in the level or never written (title screen, Tree Zone intro), and a stale
+strip beside the cloud level. So each of the 2048 BG map cells now carries a time stamp:
+
+- set when the cell is shown on the real screen (from each line's SCX/SCY/LCDC, up to the
+  window start), or when the game writes it (either VRAM bank, tapped in `gb.v`);
+- a margin cell is drawn only if it was on screen in the last 2 s or written in the last 4 s,
+  otherwise it gets the mask colour;
+- a scrubber sweeps all cells so the 7-bit time (2-frame units) never wraps to "fresh".
+
+Cost: 2048 x 9 bits (2 M10K, the build had 8 left). Menu "Hide stale scenery" turns it off for
+comparison. Test: `sim/wide/tb_cell_age.sv`, 400 frames against a model with true ages.
+Limits: tiles whose graphics changed (not the map) are not tracked; a column streamed
+ahead disappears again 4 s after it was written if the player stops before reaching it.
+
 ## 7. Sprites (phase B: edge completion)
 
 Sprites stay inside the original screen. The only addition: a sprite that is **partly on the

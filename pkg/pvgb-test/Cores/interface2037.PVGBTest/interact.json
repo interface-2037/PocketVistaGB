@@ -59,6 +59,17 @@
         ]
       },
       {
+        "name": "Hide stale scenery",
+        "id": 2002,
+        "type": "check",
+        "enabled": true,
+        "persist": true,
+        "address": "0xF3000000",
+        "mask": "0xFFFFFFEF",
+        "defaultval": "0x00000010",
+        "value": "0x00000010"
+      },
+      {
         "name": "Enable GBA",
         "id": 1000,
         "type": "check",

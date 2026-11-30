@@ -15,11 +15,14 @@ module tb_bg_render;
   logic [511:0] bgpd_flat;
   logic lb_we; logic [8:0] lb_addr; logic [15:0] lb_data; logic busy;
   logic [7:0] exp_src;
+  logic cellbits[0:2047]; logic cell_q;
+  initial $readmemh("build/cells.hex", cellbits);
+  always_ff @(posedge clk) cell_q <= cellbits[vram_addr[10:0]];
 
   gbw_bg_render dut (.clk, .reset, .start, .y, .width, .ox, .busy,
     .isGBC, .isGBC_mode(cgbm), .megaduck(duck),
     .lt_addr, .lt_scx(scx), .lt_scy(scy), .lt_lcdc(lcdc), .lt_bgp(bgp), .lt_ws(ws), .lt_valid(valid),
-    .vram_addr, .vram_q0(q0), .vram_q1(q1), .bgpd_flat, .lb_we, .lb_addr, .lb_data);
+    .vram_addr, .vram_q0(q0), .vram_q1(q1), .bgpd_flat, .cell_ok(cell_q), .lb_we, .lb_addr, .lb_data);
 
   always_ff @(posedge clk) begin q0 <= vram0[vram_addr]; q1 <= vram1[vram_addr]; end
   always_ff @(posedge clk) if (lb_we) lb[lb_addr] <= lb_data;

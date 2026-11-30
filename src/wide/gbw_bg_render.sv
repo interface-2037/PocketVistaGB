@@ -45,6 +45,10 @@ module gbw_bg_render (
 
   input  logic [511:0]      bgpd_flat,    // GBC BG palette RAM, byte i at [8*i +: 8]
 
+  // map cell filter (gbw_cell_age): queried with vram_addr[10:0] in S_MAP,
+  // answer valid in S_LO. A stale cell is drawn in the mask colour.
+  input  logic              cell_ok,
+
   output logic              lb_we,
   output logic [8:0]        lb_addr,
   output logic [15:0]       lb_data
@@ -63,7 +67,7 @@ module gbw_bg_render (
   logic       cache_ok;
   logic [4:0] cache_col;
   logic [7:0] tile, attr, lo, hi;
-  logic       bank;
+  logic       bank, cache_stale;
 
   // LCDC fields (megaduck remaps bits, as in video.v)
   wire map_sel      = megaduck ? lcdc[2] : lcdc[3];
@@ -145,7 +149,7 @@ module gbw_bg_render (
           end else begin
             lb_we   <= 1'b1;
             lb_addr <= xw;
-            lb_data <= {1'b0, pix};
+            lb_data <= cache_stale ? 16'h8000 : {1'b0, pix};
             xw      <= xw + 9'd1;
           end
         end
@@ -154,6 +158,7 @@ module gbw_bg_render (
           tile <= vram_q0;
           attr <= cgb ? vram_q1 : 8'd0;
           bank <= cgb & vram_q1[3];
+          cache_stale <= ~cell_ok;
           st   <= S_HI;
         end
         S_HI: begin

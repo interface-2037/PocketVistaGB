@@ -2,12 +2,16 @@
 import random, sys
 
 SENT = 0xFFFF
+CELLS = [1] * 2048   # all cells fresh unless gen() sets a pattern
 
 def gen(seed, n, path):
     r = random.Random(seed)
     vram0 = [r.randrange(256) for _ in range(8192)]
     vram1 = [r.randrange(256) for _ in range(8192)]
     bgpd = [r.randrange(256) for _ in range(64)]
+    global CELLS
+    CELLS = [int(r.random() > 0.2) for _ in range(2048)]   # 20 % stale cells
+    open(path + 'cells.hex', 'w').write('\n'.join(str(c) for c in CELLS))
     cases = []
     for i in range(n):
         mode = r.choice(['dmg', 'cgb', 'compat', 'duck'])
@@ -47,6 +51,8 @@ def expect(c, vram0, vram1, bgpd):
             out.append(0x8000); continue
         col = (x + c['scx']) & 255
         maddr = 0x1800 | (map_sel << 10) | ((row >> 3) << 5) | (col >> 3)
+        if not CELLS[maddr & 0x7FF]:
+            out.append(0x8000); continue
         tile = vram0[maddr]; attr = vram1[maddr] if cgb else 0
         bank = vram1 if (attr >> 3) & 1 else vram0
         tl = row & 7

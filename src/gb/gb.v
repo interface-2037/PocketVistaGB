@@ -117,7 +117,9 @@ module gb (
 	output         wide_cgb_mode,
 	input  [12:0]  wide_vram_addr,
 	output [7:0]   wide_vram_q0,
-	output [7:0]   wide_vram_q1
+	output [7:0]   wide_vram_q1,
+	output         wide_map_wr,
+	output [10:0]  wide_map_addr
 );
 
 // savestates
@@ -765,6 +767,10 @@ dpram #(13) vram1 (
 );
 
 assign Savestate_RAMReadData_VRAM = Savestate_RAMAddr[13] ? Savestate_RAMReadData_VRAM1 : Savestate_RAMReadData_VRAM0;
+
+// WIDE HOOK: game writes to the BG maps ($9800-$9FFF, either bank), for the stale-cell filter
+assign wide_map_wr   = ce_cpu & (vram_wren | vram1_wren) & (vram_addr[12:11] == 2'b11);
+assign wide_map_addr = vram_addr[10:0];
 
 // WIDE HOOK: copy of VRAM for the wide-mode renderer (same write signals as vram0/vram1)
 gbw_shadow_vram wide_shadow_vram (

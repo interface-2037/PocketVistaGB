@@ -810,6 +810,7 @@ set_global_assignment -name VERILOG_FILE gb/cart.v
 set_global_assignment -name SYSTEMVERILOG_FILE core/core_top.sv
 set_global_assignment -name SYSTEMVERILOG_FILE wide/gbw_shadow_vram.sv
 set_global_assignment -name SYSTEMVERILOG_FILE wide/gbw_line_regs.sv
+set_global_assignment -name SYSTEMVERILOG_FILE wide/gbw_cell_age.sv
 set_global_assignment -name SYSTEMVERILOG_FILE wide/gbw_bg_render.sv
 set_global_assignment -name SYSTEMVERILOG_FILE wide/gbw_output.sv
 set_global_assignment -name SYSTEMVERILOG_FILE wide/gbw_top.sv

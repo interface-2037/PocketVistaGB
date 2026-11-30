@@ -17,6 +17,9 @@ module gbw_top (
   output wire [12:0]  vram_addr,       // shadow VRAM read port (in gb.v)
   input  wire [7:0]   vram_q0,
   input  wire [7:0]   vram_q1,
+  input  wire         map_wr,          // game write to the BG map area (gb.v tap)
+  input  wire [10:0]  map_addr,
+  input  wire         filter_en,       // hide stale map cells in the margins
 
   // output side (clk_ram)
   input  wire         clk_ram,
@@ -52,8 +55,25 @@ module gbw_top (
     .clk (clk_sys), .ce, .lcd_on, .ly, .mode3, .window_ena,
     .scx, .scy, .lcdc, .bgp, .wx,
     .rd_addr (lt_addr), .rd_scx (lt_scx), .rd_scy (lt_scy), .rd_lcdc (lt_lcdc),
-    .rd_bgp (lt_bgp), .rd_ws (lt_ws), .rd_valid (lt_valid)
+    .rd_bgp (lt_bgp), .rd_ws (lt_ws), .rd_valid (lt_valid),
+    .done (ln_done), .done_ly (ln_ly), .done_scx (ln_scx), .done_scy (ln_scy),
+    .done_lcdc (ln_lcdc), .done_ws (ln_ws)
   );
+
+  wire       ln_done;
+  wire [7:0] ln_ly, ln_scx, ln_scy, ln_lcdc, ln_ws;
+  wire       cell_fresh;
+
+  gbw_cell_age cell_age (
+    .clk (clk_sys), .ce, .lcd_on, .cgb (isGBC & isGBC_mode), .ly,
+    .line_done (ln_done), .line_ly (ln_ly), .line_scx (ln_scx), .line_scy (ln_scy),
+    .line_lcdc (ln_lcdc), .line_ws (ln_ws),
+    .map_wr, .map_addr,
+    .rd_addr (vram_addr[10:0]), .rd_ok (cell_fresh)
+  );
+
+  reg [2:0] filter_s = 3'd0;
+  always @(posedge clk_sys) filter_s <= {filter_s[1:0], filter_en};
 
   // render requests from the output stage (one toggle per line; the values
   // beside it are stable for a whole line, so a 3-flop sync of the toggle is enough)
@@ -85,6 +105,7 @@ module gbw_top (
     .isGBC, .isGBC_mode, .megaduck,
     .lt_addr, .lt_scx, .lt_scy, .lt_lcdc, .lt_bgp, .lt_ws, .lt_valid,
     .vram_addr, .vram_q0, .vram_q1, .bgpd_flat (bgpd),
+    .cell_ok (~filter_s[2] | cell_fresh),
     .lb_we, .lb_addr (lb_x), .lb_data
   );
 

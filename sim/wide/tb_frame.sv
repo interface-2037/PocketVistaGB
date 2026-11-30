@@ -51,7 +51,7 @@ module tb_frame;
   wire fs, dk, de, hs, vs; wire [23:0] rgb;
   gbw_top dut (
     .clk_sys, .ce, .isGBC(ISGBC[0]), .isGBC_mode(CGBM[0]), .megaduck(1'b0), .lcd_on(1'b1),
-    .ppu, .bgpd(bgpd_flat), .vram_addr(vaddr), .vram_q0(q0), .vram_q1(q1),
+    .ppu, .bgpd(bgpd_flat), .vram_addr(vaddr), .vram_q0(q0), .vram_q1(q1), .map_wr(1'b0), .map_addr(11'd0), .filter_en(1'b0),
     .clk_ram, .sync_vs, .docked_req(DOCKED[0]), .view_size(VIEW[1:0]),
     .tint(1'b0), .originalcolors(ORIG[0]), .pal1(24'h0), .pal2(24'h0), .pal3(24'h0), .pal4(24'h0),
     .vb_addr, .vb_q, .frame_start(fs), .docked(dk), .de, .hs, .vs, .rgb);

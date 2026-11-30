@@ -8,7 +8,7 @@ real map and objects in the margins.
 ## What the player sees
 
 - Menu "Wide games": Off / On (default On). It is read when a ROM loads.
-- A known game is patched while it downloads and shows a 200x180 view (8x on
+- A known game is patched in SDRAM just before it starts and shows a 200x180 view (8x on
   the Pocket's 1600x1440 screen, 10:9, scaler slot 4). The original 160x144
   picture is the centre, at offset (20, 18).
 - Any other ROM, or Wide games Off, runs exactly like the original core.
@@ -33,9 +33,12 @@ paused, dying); other screens (map, title, menus) get black margins.
 
 ## Core pieces
 
-- `src/wide/gbw_patcher.sv`: between data_loader and the core. Matches the
-  header and replaces patched words on the fly; the patch table is built into
-  the bitstream (`src/wide/gbw_patch_rom.svh`, from `tools/ips2rom.py`).
+- `src/wide/gbw_patcher.sv`: watches the ROM download for a known header.
+  The Pocket writes saved menu values only after the data slots load, so the
+  ROM is downloaded unchanged and the core is held in reset until the host's
+  Reset Exit; then, if Wide games is On, the patch words are written into
+  SDRAM (about 30 us) before the CPU starts. The patch table is built into the
+  bitstream (`src/wide/gbw_patch_rom.svh`, from `tools/ips2rom.py`).
 - `src/wide/gbw_oam_shadow.sv`: OAM copy, snapshotted at LY 0, for margin sprites.
 - `src/wide/gbw_bg_render.sv`: margin rows add the HUD strip and a sprite pass
   (OAM 39 -> 0 by index, BG priority, DMG and CGB palettes, up to 16 sprites per
@@ -49,7 +52,8 @@ Regenerate the table after changing a patch:
 
 ## Tests
 
-- `sim/wide/run_patcher.sh base.gb patched.gb`: the patcher output equals the
+- `sim/wide/run_patcher.sh base.gb patched.gb`: in the boot order (download,
+  menu values, reset exit), SDRAM ends up equal to the
   IPS-patched ROM, and other ROMs pass through unchanged.
 - `sim/wide/run_game.sh dumps...`: margin rows from real game dumps (VRAM, OAM,
   registers) match `game_model.py`.

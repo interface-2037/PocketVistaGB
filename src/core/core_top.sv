@@ -481,7 +481,7 @@ end
 
 reg [31:0] boot_settings = 32'h0;
 reg [31:0] run_settings  = 32'h0;
-reg [31:0] wide_settings = 32'h0; // WIDE HOOK: [1:0] view size, [3:2] shape
+reg [31:0] wide_settings = 32'h1; // WIDE HOOK: [1:0] view size, [3:2] shape
 logic [31:0] int_bridge_read_data;
 
 always_ff @(posedge clk_74a) begin
@@ -736,16 +736,30 @@ wire [3:0]  wide_game;
 reg  [2:0]  wide_on_sys = 3'd0;
 always_ff @(posedge clk_sys) wide_on_sys <= {wide_on_sys[1:0], wide_settings[1:0] != 2'd0};
 
+wire        wide_hold, wide_fix_act, wide_fix_we;
+wire [22:0] wide_fix_addr;
+wire [15:0] wide_fix_data;
+wire  [1:0] wide_fix_ds;
+
+assign ioctl_wr   = ioctl_wr_raw;
+assign ioctl_addr = ioctl_addr_raw;
+assign ioctl_dout = ioctl_dout_raw;
+
 gbw_patcher wide_patcher (
   .clk           ( clk_sys          ),
+  .ce            ( ce_cpu           ),
   .enable        ( wide_on_sys[2]   ),
+  .run           ( reset_n_s        ),
   .cart_download ( cart_download    ),
   .wr_in         ( ioctl_wr_raw     ),
   .addr_in       ( ioctl_addr_raw   ),
   .data_in       ( ioctl_dout_raw   ),
-  .wr_out        ( ioctl_wr         ),
-  .addr_out      ( ioctl_addr       ),
-  .data_out      ( ioctl_dout       ),
+  .hold          ( wide_hold        ),
+  .fix_act       ( wide_fix_act     ),
+  .fix_we        ( wide_fix_we      ),
+  .fix_addr      ( wide_fix_addr    ),
+  .fix_data      ( wide_fix_data    ),
+  .fix_ds        ( wide_fix_ds      ),
   .game          ( wide_game        )
 );
 
@@ -761,12 +775,13 @@ wire [5:0] cart_phi_high_m1 = speed ? 6'd11 : 6'd23;
 wire cart_phi_fall = cart_physical_mode && (cart_phi_counter == cart_phi_high_m1);
 wire cart_phi_rise = cart_physical_mode && (cart_phi_counter == cart_phi_period_m1);
 
-wire  [1:0] sdram_ds     =  cart_download ? 2'b11 : {mbc_addr[0], ~mbc_addr[0]};
+// WIDE HOOK: wide_fix_* writes a game's wide patch while the core is held in reset
+wire  [1:0] sdram_ds     =  cart_download ? 2'b11 : wide_fix_act ? wide_fix_ds : {mbc_addr[0], ~mbc_addr[0]};
 wire [15:0] sdram_do;
-wire [15:0] sdram_di     =  cart_download ? ioctl_dout : 16'd0;
-wire [23:0] sdram_addr   =  cart_download ? ioctl_addr[24:1] : {2'b00, mbc_addr[22:1]};
-wire sdram_oe            = ~cart_download & cart_rd & ~cram_rd;
-wire sdram_we            =  cart_download & dn_write;
+wire [15:0] sdram_di     =  cart_download ? ioctl_dout : wide_fix_act ? wide_fix_data : 16'd0;
+wire [23:0] sdram_addr   =  cart_download ? ioctl_addr[24:1] : wide_fix_act ? {1'b0, wide_fix_addr} : {2'b00, mbc_addr[22:1]};
+wire sdram_oe            = ~cart_download & ~wide_fix_act & cart_rd & ~cram_rd;
+wire sdram_we            = (cart_download & dn_write) | (wide_fix_act & wide_fix_we);
 wire sdram_refresh_force;
 wire sdram_autorefresh   = !ff_on;
 
@@ -982,7 +997,7 @@ wire lcd_vsync;
 
 wire DMA_on;
 
-wire reset = (~reset_n_s | (external_reset_s & loading_done) | cart_download | boot_download);
+wire reset = (~reset_n_s | (external_reset_s & loading_done) | cart_download | boot_download | wide_hold); // WIDE HOOK: wide_hold
 wire speed;
 
 wire [15:0] GB_AUDIO_L;

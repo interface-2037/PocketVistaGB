@@ -68,12 +68,7 @@ module pvgb_test_video (
   wire [8:0] w  = docked ? D_W[8:0]  : H_W[8:0];
   wire [9:0] y0 = docked ? D_Y0[9:0] : H_Y0[9:0];
   wire [9:0] h  = docked ? D_H[9:0]  : H_H[9:0];
-
-  // Active-area coordinates of the pixel that starts on the next clock edge
-  wire       in_x = (px >= x0) && (px < x0 + w);
-  wire       in_y = (ln >= y0) && (ln < y0 + h);
-  wire [8:0] x    = px - x0;
-  wire [8:0] y    = ln - y0;
+  wire [5:0] bw = docked ? 6'd48 : 6'd40;      // colour bar width
 
   // Moving bar position (advances 1 px per frame)
   reg [8:0] bar_x = 0;
@@ -87,14 +82,81 @@ module pvgb_test_video (
     end
   end
 
-  // Test pattern
+  // ---------------------------------------------------------------------------
+  // Pipeline (timing): every pixel lasts at least 5 clocks.
+  //  sub 0 edge: stage A registers the pixel position (x, y, de, hs, vs) and
+  //              steps small counters that replace x/10 and x/bar_width.
+  //  next edge : stage B registers the comparison flags.
+  //  next edge : stage C registers the pattern colour.
+  //  sub 3 edge: outputs (de, hs, vs, rgb) all change together and then hold
+  //              for the whole pixel, so the 13.42 MHz clock samples each once.
+  // Every register-to-register path is a normal single-cycle path.
+  // ---------------------------------------------------------------------------
+
+  // Stage A
+  reg       a_de, a_hs, a_vs;
+  reg [8:0] a_x, a_y;
+  reg [5:0] a_q10;            // x / 10
+  reg [3:0] a_r10;            // x % 10
+  reg [2:0] a_bar;            // x / bar width
+  reg [5:0] a_barr;           // x % bar width
+  wire      in_x = (px >= x0) && (px < x0 + w);
+  wire      in_y = (ln >= y0) && (ln < y0 + h);
+
+  always @(posedge clk) begin
+    if (sub == 3'd0) begin
+      a_de <= in_x && in_y;
+      a_hs <= (px == HS_PX);
+      a_vs <= (ln == 0) && (px == 0);
+      a_x  <= px - x0;
+      a_y  <= ln - y0;
+      if (px == x0) begin
+        a_q10 <= 0; a_r10 <= 0; a_bar <= 0; a_barr <= 0;
+      end else begin
+        if (a_r10 == 4'd9) begin a_r10 <= 0; a_q10 <= a_q10 + 1'd1; end
+        else a_r10 <= a_r10 + 1'd1;
+        if (a_barr == bw - 1) begin a_barr <= 0; a_bar <= a_bar + 1'd1; end
+        else a_barr <= a_barr + 1'd1;
+      end
+    end
+  end
+
+  // Stage B: flags
+  wire [8:0] cx0 = (w - 9'd160) >> 1;    // where the 160x144 game sits
+  wire [8:0] cy0 = (h[8:0] - 9'd144) >> 1;
+  wire [8:0] x = a_x, y = a_y;
+
+  reg b_checker, b_outline, b_mode, b_dock, b_menu1, b_menu0;
+  reg b_row1, b_row2, b_row3, b_box, b_fine, b_fine_on, b_bars, b_movbar, b_border;
+  reg [2:0] b_bbit, b_bar;
+
+  always @(posedge clk) begin
+    b_checker <= x[3] ^ y[3];
+    b_outline <= (((x == cx0 - 1) || (x == cx0 + 160)) && (y >= cy0 - 1) && (y <= cy0 + 144)) ||
+                 (((y == cy0 - 1) || (y == cy0 + 144)) && (x >= cx0 - 1) && (x <= cx0 + 160));
+    b_mode    <= (x >= 8)  && (x < 40)  && (y >= 8) && (y < 40);
+    b_dock    <= (x >= 48) && (x < 80)  && (y >= 8) && (y < 40);
+    b_menu1   <= (y >= 8)  && (y < 16)  && (x >= 88) && (x < 96);
+    b_menu0   <= (y >= 8)  && (y < 16)  && (x >= 98) && (x < 106);
+    // bit boxes: 8 boxes of 8 px, 10 px apart, starting at x = 10
+    b_box     <= (a_q10 >= 1) && (a_q10 <= 8) && (a_r10 < 8);
+    b_bbit    <= 3'd7 - (a_q10[2:0] - 3'd1);
+    b_row1    <= (y >= 48) && (y < 56);
+    b_row2    <= (y >= 60) && (y < 68);
+    b_row3    <= (y >= 72) && (y < 80);
+    b_fine    <= (x >= w - 72) && (x < w - 8) && (y >= 8) && (y < 40);
+    b_fine_on <= x[0] ^ y[0];
+    b_bars    <= (y >= h[8:0] - 24) && (y < h[8:0] - 6);
+    b_bar     <= a_bar;
+    b_movbar  <= (y >= h[8:0] - 44) && (y < h[8:0] - 28) && ((x == bar_x) || (x == bar_x + 1));
+    b_border  <= (x == 0) || (x == w - 1) || (y == 0) || (y == h[8:0] - 1);
+  end
+
+  // Stage C: colour
   localparam [23:0] WHITE = 24'hFFFFFF, BLACK = 24'h000000, YELLOW = 24'hFFFF00,
                     CYAN = 24'h00FFFF, GREEN = 24'h00FF00, MAGENTA = 24'hFF00FF,
                     RED = 24'hFF0000, BLUE = 24'h0000FF, DGREY = 24'h303030,
                     MGREY = 24'h505050, DRED = 24'h600000;
-
-  wire [8:0] cx0 = (w - 9'd160) >> 1;    // where the 160x144 game sits
-  wire [8:0] cy0 = (h[8:0] - 9'd144) >> 1;
 
   function [23:0] bar_colour(input [2:0] i);
     case (i)
@@ -105,62 +167,30 @@ module pvgb_test_video (
     endcase
   endfunction
 
-  // bit boxes: 8 boxes of 8 px with a 2 px gap, starting at x = 8
-  wire [8:0] bx   = x - 9'd8;
-  wire [8:0] bsel = bx / 10;            // constant divide, small
-  wire       bgap = (bx % 10) >= 8;
-  wire       brow_ok = (x >= 8) && (bsel < 8) && !bgap;
-  wire [2:0] bbit = 3'd7 - bsel[2:0];
-
-  // colour bars: 8 equal bars across the width
-  wire [2:0] bar_i = docked ? (x / 48) : (x / 40);
-
-  reg [23:0] pat;
-  always @(*) begin
-    // background: 8x8 checker of two greys
-    pat = (x[3] ^ y[3]) ? MGREY : DGREY;
-
-    // centre 160x144 outline (yellow)
-    if (((x == cx0 - 1) || (x == cx0 + 160)) && (y >= cy0 - 1) && (y <= cy0 + 144)) pat = YELLOW;
-    if (((y == cy0 - 1) || (y == cy0 + 144)) && (x >= cx0 - 1) && (x <= cx0 + 160)) pat = YELLOW;
-
-    // mode block: green = handheld 320x288, blue = docked 384x216
-    if (x >= 8 && x < 40 && y >= 8 && y < 40) pat = docked ? BLUE : GREEN;
-    // dock state block: white = docked (0x00B2 bit 0 = 1), dark red = not docked
-    if (x >= 48 && x < 80 && y >= 8 && y < 40) pat = dock_state ? WHITE : DRED;
-    // menu value: 2 boxes, white = bit set (msb first)
-    if (y >= 8 && y < 16 && x >= 88 && x < 96)  pat = menu_mode[1] ? WHITE : BLACK;
-    if (y >= 8 && y < 16 && x >= 98 && x < 106) pat = menu_mode[0] ? WHITE : BLACK;
-
-    // row 1: number of 0x00B2 commands received (binary, msb left)
-    if (y >= 48 && y < 56 && brow_ok) pat = dock_count[bbit] ? WHITE : BLACK;
-    // row 2: last 0x00B2 parameter bits 7:0 (msb left)
-    if (y >= 60 && y < 68 && brow_ok) pat = dock_raw[bbit] ? CYAN : BLACK;
-    // row 3: frame counter (should count steadily)
-    if (y >= 72 && y < 80 && brow_ok) pat = frame_cnt[bbit] ? GREEN : BLACK;
-
-    // 1-pixel checkerboard, 64x32, top right: should look like even grey stripes-free texture
-    if (x >= w - 72 && x < w - 8 && y >= 8 && y < 40) pat = (x[0] ^ y[0]) ? WHITE : BLACK;
-
-    // colour bars along the bottom
-    if (y >= h - 24 && y < h - 6) pat = bar_colour(bar_i);
-
-    // moving red bar, 2 px wide, above the colour bars
-    if (y >= h - 44 && y < h - 28 && (x == bar_x || x == bar_x + 1)) pat = RED;
-
-    // 1-pixel white frame around the whole picture
-    if (x == 0 || x == w - 1 || y == 0 || y == h[8:0] - 1) pat = WHITE;
+  reg [23:0] c_pat;
+  always @(posedge clk) begin
+    if      (b_border)            c_pat <= WHITE;                         // 1-px frame
+    else if (b_movbar)            c_pat <= RED;                           // moving bar
+    else if (b_bars)              c_pat <= bar_colour(b_bar);             // colour bars
+    else if (b_fine)              c_pat <= b_fine_on ? WHITE : BLACK;     // 1-px checkerboard
+    else if (b_row3 && b_box)     c_pat <= frame_cnt[b_bbit]  ? GREEN : BLACK;
+    else if (b_row2 && b_box)     c_pat <= dock_raw[b_bbit]   ? CYAN  : BLACK;
+    else if (b_row1 && b_box)     c_pat <= dock_count[b_bbit] ? WHITE : BLACK;
+    else if (b_menu0)             c_pat <= menu_mode[0] ? WHITE : BLACK;
+    else if (b_menu1)             c_pat <= menu_mode[1] ? WHITE : BLACK;
+    else if (b_dock)              c_pat <= dock_state ? WHITE : DRED;     // white = docked
+    else if (b_mode)              c_pat <= docked ? BLUE : GREEN;         // blue = 384x216
+    else if (b_outline)           c_pat <= YELLOW;                        // game area
+    else                          c_pat <= b_checker ? MGREY : DGREY;
   end
 
-  // Registered outputs. They change only at the end of the first clock of each
-  // pixel and then hold for the whole pixel (5 clocks, 8 for the last one), so
-  // the 13.42 MHz video clock samples every pixel exactly once.
+  // Outputs
   always @(posedge clk) begin
-    if (sub == 3'd0) begin
-      de  <= in_x && in_y;
-      hs  <= (px == HS_PX);
-      vs  <= (ln == 0) && (px == 0);
-      rgb <= (in_x && in_y) ? pat : 24'h0;
+    if (sub == 3'd3) begin
+      de  <= a_de;
+      hs  <= a_hs;
+      vs  <= a_vs;
+      rgb <= a_de ? c_pat : 24'h0;
     end
   end
 

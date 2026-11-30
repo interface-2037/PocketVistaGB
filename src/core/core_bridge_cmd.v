@@ -62,6 +62,9 @@ input   wire    [31:0]  savestate_maxloadsize,
 
 output  reg             osnotify_inmenu,
 output  reg             osnotify_adapter_play,
+output  reg             osnotify_docked,        // WIDE HOOK: 0x00B2 bit 0
+output  reg     [7:0]   osnotify_docked_count,  // WIDE HOOK: 0x00B2 commands seen (test build)
+output  reg     [7:0]   osnotify_docked_raw,    // WIDE HOOK: last 0x00B2 parameter bits 7:0 (test build)
 
 output  reg             savestate_start,        // core should detect rising edge on this,
 input   wire            savestate_start_ack,    // and then assert ack for at least 1 cycle
@@ -200,6 +203,9 @@ initial begin
     savestate_load <= 0;
     osnotify_inmenu <= 0;
     osnotify_adapter_play <= 0;
+    osnotify_docked <= 0;
+    osnotify_docked_count <= 0;
+    osnotify_docked_raw <= 0;
     
     status_setup_done_queue <= 0;
     target_dataslot_read_queue <= 0;
@@ -455,6 +461,13 @@ always @(posedge clk) begin
         16'h00B1: begin
             // OS Notify: Cartridge Adapter
             osnotify_adapter_play <= host_20[24];
+            hstate <= ST_DONE_OK;
+        end
+        16'h00B2: begin
+            // OS Notify: Docked State (WIDE HOOK)
+            osnotify_docked <= host_20[0];
+            osnotify_docked_raw <= host_20[7:0];
+            osnotify_docked_count <= osnotify_docked_count + 8'd1;
             hstate <= ST_DONE_OK;
         end
         16'h00B8: begin

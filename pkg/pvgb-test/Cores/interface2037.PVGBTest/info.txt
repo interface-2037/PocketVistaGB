@@ -1,0 +1,3 @@
+PocketVistaGB video test build. Not a release.
+Based on budude2's openFPGA GBC core (GPL-3.0), itself ported from the MiSTer Gameboy core.
+Menu > Video test: Native, Auto (follows dock), Wide 320x288, Wide 384x216.

@@ -229,7 +229,7 @@ assign bridge_endian_little = 0;
 
 assign port_tran_sd     = 1'bz;
 assign port_tran_sd_dir = 1'b0;     // SD is input and not used
-assign video_skip       = 1'b0;
+// video_skip is driven in the video section (WIDE HOOK)
 
 // tie off the rest of the pins we are not using
 assign cram0_a     = 'h0;
@@ -321,6 +321,9 @@ wire            savestate_load_err;
 
 wire            osnotify_inmenu;
 wire            osnotify_adapter_play;
+wire            osnotify_docked;        // WIDE HOOK
+wire  [7:0]     osnotify_docked_count;  // WIDE HOOK
+wire  [7:0]     osnotify_docked_raw;    // WIDE HOOK
 
 // bridge target commands
 // synchronous to clk_74a
@@ -408,6 +411,9 @@ core_bridge_cmd icb (
 
   .osnotify_inmenu            ( osnotify_inmenu            ),
   .osnotify_adapter_play      ( osnotify_adapter_play      ),
+  .osnotify_docked            ( osnotify_docked            ), // WIDE HOOK
+  .osnotify_docked_count      ( osnotify_docked_count      ), // WIDE HOOK
+  .osnotify_docked_raw        ( osnotify_docked_raw        ), // WIDE HOOK
   
   .target_dataslot_read       ( target_dataslot_read       ),
   .target_dataslot_write      ( target_dataslot_write      ),
@@ -468,12 +474,14 @@ always_comb begin
     32'hF8xxxxxx: begin bridge_rd_data = cmd_bridge_rd_data;          end
     32'hF1000000: begin bridge_rd_data = int_bridge_read_data;        end
     32'hF2000000: begin bridge_rd_data = int_bridge_read_data;        end
+    32'hF3000000: begin bridge_rd_data = int_bridge_read_data;        end // WIDE HOOK
     default:      begin bridge_rd_data = 0;                           end
   endcase
 end
 
 reg [31:0] boot_settings = 32'h0;
 reg [31:0] run_settings  = 32'h0;
+reg [31:0] wide_settings = 32'h0; // WIDE HOOK: [1:0] video test mode
 logic [31:0] int_bridge_read_data;
 
 always_ff @(posedge clk_74a) begin
@@ -484,6 +492,7 @@ always_ff @(posedge clk_74a) begin
       32'hF0000000: begin /*         RESET ONLY          */ reset_timer <= 1; end //! Reset Core Command
       32'hF1000000: begin boot_settings  <= bridge_wr_data; reset_timer <= 1; end //! System Settings
       32'hF2000000: begin run_settings   <= bridge_wr_data;                   end //! Runtime settings
+      32'hF3000000: begin wide_settings  <= bridge_wr_data;                   end // WIDE HOOK
     endcase
   end
 
@@ -491,6 +500,7 @@ always_ff @(posedge clk_74a) begin
     case (bridge_addr)
       32'hF1000000: begin int_bridge_read_data  <= boot_settings;  end //! System Settings
       32'hF2000000: begin int_bridge_read_data  <= run_settings;   end //! Runtime settings
+      32'hF3000000: begin int_bridge_read_data  <= wide_settings;  end // WIDE HOOK
     endcase
   end
 end
@@ -1211,13 +1221,69 @@ reg de_prev;
 
 wire de = ~(h_blank || v_blank);
 
+// WIDE HOOK (test build): Native is now sent on a 13.42 MHz video clock
+// (clk_ram / 5). Each LCD pixel lasts 10 clk_ram cycles, so it is sampled twice;
+// video_skip is raised on the second sample so the scaler takes each pixel once.
+// lcd.v updates r/g/b, hbl and vbl on the clk_ram edge where ce_pix is high, so
+// "fresh" is high for the first 5 clk_ram cycles of every LCD pixel.
+reg [3:0] lcd_pix_age = 4'd15;
+always_ff @(posedge clk_ram) begin
+  if (ce_pix)                 lcd_pix_age <= 4'd0;
+  else if (lcd_pix_age != 15) lcd_pix_age <= lcd_pix_age + 4'd1;
+end
+wire lcd_pix_fresh = (lcd_pix_age < 4'd5);
+
+// WIDE HOOK (test build): diagnostic wide frame, 320x288 (slot 2) or 384x216 (slot 3)
+logic [1:0] wide_mode_s;     // 0 Native, 1 Auto (dock), 2 Wide 320x288, 3 Wide 384x216
+logic       docked_s;
+logic [7:0] docked_count_s, docked_raw_s;
+synch_3 #(.WIDTH(2)) sw1 (wide_settings[1:0],    wide_mode_s,    clk_ram);
+synch_3              sw2 (osnotify_docked,       docked_s,       clk_ram);
+synch_3 #(.WIDTH(8)) sw3 (osnotify_docked_count, docked_count_s, clk_ram);
+synch_3 #(.WIDTH(8)) sw4 (osnotify_docked_raw,   docked_raw_s,   clk_ram);
+
+wire wide_req        = (wide_mode_s != 2'd0);
+wire wide_docked_req = (wide_mode_s == 2'd3) || (wide_mode_s == 2'd1 && docked_s);
+
+wire        tv_frame_start, tv_docked, tv_de, tv_hs, tv_vs;
+wire [23:0] tv_rgb;
+
+pvgb_test_video test_video (
+  .clk         ( clk_ram          ),
+  .sync_vs     ( video_vs_gb      ),
+  .docked_req  ( wide_docked_req  ),
+  .dock_state  ( docked_s         ),
+  .dock_count  ( docked_count_s   ),
+  .dock_raw    ( docked_raw_s     ),
+  .menu_mode   ( wide_mode_s      ),
+  .frame_start ( tv_frame_start   ),
+  .docked      ( tv_docked        ),
+  .de          ( tv_de            ),
+  .hs          ( tv_hs            ),
+  .vs          ( tv_vs            ),
+  .rgb         ( tv_rgb           )
+);
+
+// Output source is switched only at frame start (the LCD's vsync), so both
+// paths change over on a frame boundary.
+reg wide_active = 1'b0;
+always_ff @(posedge clk_ram) begin
+  if (tv_frame_start) wide_active <= wide_req;
+end
+
+reg video_skip_reg;
+reg wide_sel, wide_de_reg, wide_hs_reg, wide_vs_reg, wide_docked_reg;
+reg [23:0] wide_rgb_reg;
+
 always_ff @(posedge clk_vid) begin
   video_hs_reg  <= 0;
   video_de_reg  <= 0;
   video_rgb_reg <= 24'h0;
+  video_skip_reg <= 0;
 
   if (de) begin
     video_de_reg  <= 1;
+    video_skip_reg <= ~lcd_pix_fresh; // WIDE HOOK
 
     video_rgb_reg <= video_rgb_gb;
   end else if (de_prev && ~de) begin
@@ -1242,19 +1308,36 @@ always_ff @(posedge clk_vid) begin
   hs_prev       <= video_hs_gb;
   vs_prev       <= video_vs_gb;
   de_prev       <= de;
+
+  // WIDE HOOK: wide path, sampled straight from the clk_ram generator
+  wide_sel        <= wide_active;
+  wide_de_reg     <= tv_de;
+  wide_hs_reg     <= tv_hs;
+  wide_vs_reg     <= tv_vs;
+  wide_rgb_reg    <= tv_rgb;
+  wide_docked_reg <= tv_docked;
 end
 
 assign video_rgb_clock    = clk_vid;
 assign video_rgb_clock_90 = clk_vid_90;
-assign video_de           = video_de_reg;
-assign video_hs           = video_hs_reg;
-assign video_vs           = video_vs_reg;
+assign video_de           = wide_sel ? wide_de_reg : video_de_reg;
+assign video_hs           = wide_sel ? wide_hs_reg : video_hs_reg;
+assign video_vs           = wide_sel ? wide_vs_reg : video_vs_reg;
+assign video_skip         = wide_sel ? 1'b0        : video_skip_reg;
 
 wire [7:0] lum;
 assign lum = (21 * video_rgb_reg[23:16] + 72 * video_rgb_reg[15:8] + 7 * video_rgb_reg[7:0]) / 100;
 
 always_comb begin
-  if(~video_de_reg) begin
+  if (wide_sel) begin
+    // WIDE HOOK: slot 2 = 320x288, slot 3 = 384x216 (slot index while DE is low)
+    if (~wide_de_reg) begin
+      video_rgb[23:13] = wide_docked_reg ? 11'd3 : 11'd2;
+      video_rgb[12:0]  = 0;
+    end else begin
+      video_rgb = wide_rgb_reg;
+    end
+  end else if(~video_de_reg) begin
     if(sgb_border_en & sgb_en) begin
       video_rgb[23:13] = 1;
       video_rgb[12:3]  = 0;

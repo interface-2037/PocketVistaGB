@@ -813,6 +813,9 @@ set_global_assignment -name SYSTEMVERILOG_FILE wide/gbw_line_regs.sv
 set_global_assignment -name SYSTEMVERILOG_FILE wide/gbw_bg_render.sv
 set_global_assignment -name SYSTEMVERILOG_FILE wide/gbw_output.sv
 set_global_assignment -name SYSTEMVERILOG_FILE wide/gbw_top.sv
+set_global_assignment -name SYSTEMVERILOG_FILE wide/gbw_oam_shadow.sv
+set_global_assignment -name SYSTEMVERILOG_FILE wide/gbw_patcher.sv
+set_global_assignment -name SEARCH_PATH wide
 set_global_assignment -name QIP_FILE apf/apf.qip
 set_global_assignment -name QIP_FILE apf/mf_ddio_bidir_12.qip
 set_global_assignment -name VERILOG_FILE core/core_bridge_cmd.v

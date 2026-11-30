@@ -19,7 +19,10 @@ module tb_bg_render;
   gbw_bg_render dut (.clk, .reset, .start, .y, .width, .ox, .busy,
     .isGBC, .isGBC_mode(cgbm), .megaduck(duck),
     .lt_addr, .lt_scx(scx), .lt_scy(scy), .lt_lcdc(lcdc), .lt_bgp(bgp), .lt_ws(ws), .lt_valid(valid),
-    .vram_addr, .vram_q0(q0), .vram_q1(q1), .bgpd_flat, .lb_we, .lb_addr, .lb_data);
+    .vram_addr, .vram_q0(q0), .vram_q1(q1), .bgpd_flat,
+    .hud_en(1'b0), .hud_y(10'sd0), .spr_en(1'b0), .hide_y0(1'b0), .obp0(8'd0), .obp1(8'd0),
+    .obpd_flat(512'd0), .oam_idx(), .oam_q(32'd0),
+    .lb_we, .lb_addr, .lb_data);
 
   always_ff @(posedge clk) begin q0 <= vram0[vram_addr]; q1 <= vram1[vram_addr]; end
   always_ff @(posedge clk) if (lb_we) lb[lb_addr] <= lb_data;

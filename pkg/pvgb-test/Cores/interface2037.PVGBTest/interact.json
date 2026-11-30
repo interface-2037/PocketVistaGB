@@ -11,7 +11,7 @@
         "value": 1
       },
       {
-        "name": "View size",
+        "name": "Wide games",
         "id": 2000,
         "type": "list",
         "enabled": true,
@@ -21,40 +21,12 @@
         "defaultval": 1,
         "options": [
           {
-            "name": "Native",
+            "name": "Off",
             "value": "0x00"
           },
           {
-            "name": "Medium",
+            "name": "On (on next load)",
             "value": "0x01"
-          },
-          {
-            "name": "Full",
-            "value": "0x02"
-          }
-        ]
-      },
-      {
-        "name": "Screen shape",
-        "id": 2001,
-        "type": "list",
-        "enabled": true,
-        "persist": true,
-        "address": "0xF3000000",
-        "mask": "0xFFFFFFF3",
-        "defaultval": 0,
-        "options": [
-          {
-            "name": "Auto (dock)",
-            "value": "0x00"
-          },
-          {
-            "name": "Handheld 10:9",
-            "value": "0x04"
-          },
-          {
-            "name": "TV 16:9",
-            "value": "0x08"
           }
         ]
       },

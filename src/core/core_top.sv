@@ -481,7 +481,7 @@ end
 
 reg [31:0] boot_settings = 32'h0;
 reg [31:0] run_settings  = 32'h0;
-reg [31:0] wide_settings = 32'h0; // WIDE HOOK: [1:0] view size, [3:2] shape
+reg [31:0] wide_settings = 32'h1; // WIDE HOOK: [1:0] view size, [3:2] shape
 logic [31:0] int_bridge_read_data;
 
 always_ff @(posedge clk_74a) begin
@@ -552,6 +552,10 @@ mf_pllbase mp1
   .locked   ( pll_core_locked )
 );
 
+wire        ioctl_wr_raw;   // WIDE HOOK: data_loader output, before gbw_patcher
+wire [24:0] ioctl_addr_raw;
+wire [15:0] ioctl_dout_raw;
+
 data_loader #(
   .ADDRESS_MASK_UPPER_4   ( 4'h1  ),
   .OUTPUT_WORD_SIZE       ( 2     ),
@@ -565,10 +569,11 @@ data_loader #(
   .bridge_addr          ( bridge_addr           ),
   .bridge_wr_data       ( bridge_wr_data        ),
 
-  .write_en             ( ioctl_wr              ),
-  .write_addr           ( ioctl_addr            ),
-  .write_data           ( ioctl_dout            )
+  .write_en             ( ioctl_wr_raw          ),
+  .write_addr           ( ioctl_addr_raw        ),
+  .write_data           ( ioctl_dout_raw        )
 );
+
 
 logic bk_wr, bk_rd, bk_rtc_wr, loading_done;
 logic [16:0] bk_addr;
@@ -725,6 +730,39 @@ always_comb begin
   boot_download  = cgb_boot_download | dmg_boot_download | sgb_boot_download;
 end
 
+// WIDE HOOK: per-game wide patches are applied to the ROM words on their way
+// to SDRAM (gbw_patcher). Everything after this sees the patched stream.
+wire [3:0]  wide_game;
+reg  [2:0]  wide_on_sys = 3'd0;
+always_ff @(posedge clk_sys) wide_on_sys <= {wide_on_sys[1:0], wide_settings[1:0] != 2'd0};
+
+wire        wide_hold, wide_fix_act, wide_fix_we;
+wire [22:0] wide_fix_addr;
+wire [15:0] wide_fix_data;
+wire  [1:0] wide_fix_ds;
+
+assign ioctl_wr   = ioctl_wr_raw;
+assign ioctl_addr = ioctl_addr_raw;
+assign ioctl_dout = ioctl_dout_raw;
+
+gbw_patcher wide_patcher (
+  .clk           ( clk_sys          ),
+  .ce            ( ce_cpu           ),
+  .enable        ( wide_on_sys[2]   ),
+  .run           ( reset_n_s        ),
+  .cart_download ( cart_download    ),
+  .wr_in         ( ioctl_wr_raw     ),
+  .addr_in       ( ioctl_addr_raw   ),
+  .data_in       ( ioctl_dout_raw   ),
+  .hold          ( wide_hold        ),
+  .fix_act       ( wide_fix_act     ),
+  .fix_we        ( wide_fix_we      ),
+  .fix_addr      ( wide_fix_addr    ),
+  .fix_data      ( wide_fix_data    ),
+  .fix_ds        ( wide_fix_ds      ),
+  .game          ( wide_game        )
+);
+
 reg isGBC = `isgbc;
 
 wire backend_cart_rd = ~cart_physical_mode & cart_rd;
@@ -737,12 +775,13 @@ wire [5:0] cart_phi_high_m1 = speed ? 6'd11 : 6'd23;
 wire cart_phi_fall = cart_physical_mode && (cart_phi_counter == cart_phi_high_m1);
 wire cart_phi_rise = cart_physical_mode && (cart_phi_counter == cart_phi_period_m1);
 
-wire  [1:0] sdram_ds     =  cart_download ? 2'b11 : {mbc_addr[0], ~mbc_addr[0]};
+// WIDE HOOK: wide_fix_* writes a game's wide patch while the core is held in reset
+wire  [1:0] sdram_ds     =  cart_download ? 2'b11 : wide_fix_act ? wide_fix_ds : {mbc_addr[0], ~mbc_addr[0]};
 wire [15:0] sdram_do;
-wire [15:0] sdram_di     =  cart_download ? ioctl_dout : 16'd0;
-wire [23:0] sdram_addr   =  cart_download ? ioctl_addr[24:1] : {2'b00, mbc_addr[22:1]};
-wire sdram_oe            = ~cart_download & cart_rd & ~cram_rd;
-wire sdram_we            =  cart_download & dn_write;
+wire [15:0] sdram_di     =  cart_download ? ioctl_dout : wide_fix_act ? wide_fix_data : 16'd0;
+wire [23:0] sdram_addr   =  cart_download ? ioctl_addr[24:1] : wide_fix_act ? {1'b0, wide_fix_addr} : {2'b00, mbc_addr[22:1]};
+wire sdram_oe            = ~cart_download & ~wide_fix_act & cart_rd & ~cram_rd;
+wire sdram_we            = (cart_download & dn_write) | (wide_fix_act & wide_fix_we);
 wire sdram_refresh_force;
 wire sdram_autorefresh   = !ff_on;
 
@@ -958,7 +997,7 @@ wire lcd_vsync;
 
 wire DMA_on;
 
-wire reset = (~reset_n_s | (external_reset_s & loading_done) | cart_download | boot_download);
+wire reset = (~reset_n_s | (external_reset_s & loading_done) | cart_download | boot_download | wide_hold); // WIDE HOOK: wide_hold
 wire speed;
 
 wire [15:0] GB_AUDIO_L;
@@ -987,7 +1026,19 @@ wire         wide_cgb_mode;
 wire [12:0]  wide_vram_addr;
 wire [7:0]   wide_vram_q0, wide_vram_q1;
 wire [14:0]  wide_vb_addr, wide_vb_q;
+wire [16:0]  wide_oam;
+wire [15:0]  wide_obp;
+wire [511:0] wide_obpd;
+wire [7:0]   wide_gate_val;
 reg          wide_active = 1'b0; // wide output selected (changes at frame start)
+reg          wide_gview  = 1'b0; // per-game 200x180 view (changes at frame start)
+
+// WIDE HOOK: per-game settings. Game 1 = Super Mario Land 2 (Rev 2): wide while
+// its state byte $FF9B is 4 (playing), 8 (paused) or 9 (dying).
+wire        game_view    = (wide_game != 4'd0);
+wire [15:0] gate_addr    = (wide_game == 4'd1) ? 16'hFF9B : 16'h0000;
+wire        gate_on      = (wide_game == 4'd1) &&
+                           (wide_gate_val == 8'd4 || wide_gate_val == 8'd8 || wide_gate_val == 8'd9);
 
 gb gb
 (
@@ -1081,7 +1132,12 @@ gb gb
   .wide_cgb_mode          ( wide_cgb_mode           ), // WIDE HOOK
   .wide_vram_addr         ( wide_vram_addr          ), // WIDE HOOK
   .wide_vram_q0           ( wide_vram_q0            ), // WIDE HOOK
-  .wide_vram_q1           ( wide_vram_q1            )  // WIDE HOOK
+  .wide_vram_q1           ( wide_vram_q1            ), // WIDE HOOK
+  .wide_oam               ( wide_oam                ), // WIDE HOOK
+  .wide_obp               ( wide_obp                ), // WIDE HOOK
+  .wide_obpd              ( wide_obpd               ), // WIDE HOOK
+  .wide_gate_addr         ( gate_addr               ), // WIDE HOOK
+  .wide_gate_val          ( wide_gate_val           )  // WIDE HOOK
 );
 
 // Sound
@@ -1254,9 +1310,9 @@ always_ff @(posedge clk_ram) begin
 end
 wire lcd_pix_fresh = (lcd_pix_age < 4'd5);
 
-// WIDE HOOK: wide mode. Menu: wide_settings[1:0] view size (0 Native, 1 Medium,
-// 2 Full), [3:2] shape (0 Auto from the dock notification, 1 Handheld 320x288,
-// 2 TV 384x216). SGB palettes or border force Native (they only cover 160x144).
+// WIDE HOOK: wide mode, per game. Menu: wide_settings[1:0] != 0 lets the patcher
+// patch a known game at load; that game then shows its 200x180 view (slot 4).
+// SGB palettes or border force Native (they only cover 160x144).
 logic [3:0] wide_set_s;
 logic       docked_s, sgb_pal_en_s;
 synch_3 #(.WIDTH(4)) sw1 (wide_settings[3:0], wide_set_s,   clk_ram);
@@ -1265,7 +1321,13 @@ synch_3              sw3 (sgb_pal_en,         sgb_pal_en_s, clk_ram);
 
 wire [1:0] view_size_s     = wide_set_s[1:0];
 wire [1:0] wide_shape_s    = wide_set_s[3:2];
-wire       wide_req        = (view_size_s != 2'd0) && !(sgb_border_en & sgb_en) && !sgb_pal_en_s;
+// Generic wide mode was dropped after hardware tests (v0.2/v0.3); wide output is
+// used only for a game the patcher recognised (the menu then reads Off / On).
+logic game_view_s;
+synch_3 sw4 (game_view, game_view_s, clk_ram);
+// The menu switch is applied when the ROM loads (the patcher), so a patched game
+// stays wide until the next load: its HUD is moved off screen and needs the strip.
+wire       wide_req        = game_view_s && !(sgb_border_en & sgb_en) && !sgb_pal_en_s;
 wire       wide_docked_req = (wide_shape_s == 2'd2) || (wide_shape_s == 2'd0 && docked_s);
 
 wire        tv_frame_start, tv_docked, tv_de, tv_hs, tv_vs;
@@ -1283,10 +1345,18 @@ gbw_top wide (
   .vram_addr      ( wide_vram_addr       ),
   .vram_q0        ( wide_vram_q0         ),
   .vram_q1        ( wide_vram_q1         ),
+  .game_view      ( game_view            ),
+  .hide_y0        ( 1'b1                 ),
+  .gate           ( gate_on              ),
+  .oam_we         ( wide_oam[16]         ),
+  .oam_addr       ( wide_oam[15:8]       ),
+  .oam_di         ( wide_oam[7:0]        ),
+  .obp            ( wide_obp             ),
+  .obpd           ( wide_obpd            ),
   .clk_ram        ( clk_ram              ),
   .sync_vs        ( video_vs_gb          ),
   .docked_req     ( wide_docked_req      ),
-  .view_size      ( view_size_s          ),
+  .view_size      ( 2'd2                 ),
   .tint           ( |tint & ~bw_en       ),
   .originalcolors ( originalcolors       ),
   .pal1           ( palette[127:104]     ),
@@ -1306,11 +1376,11 @@ gbw_top wide (
 // Output source is switched only at frame start (the LCD's vsync), so both
 // paths change over on a frame boundary.
 always_ff @(posedge clk_ram) begin
-  if (tv_frame_start) wide_active <= wide_req;
+  if (tv_frame_start) begin wide_active <= wide_req; wide_gview <= game_view_s; end
 end
 
 reg video_skip_reg;
-reg wide_sel, wide_de_reg, wide_hs_reg, wide_vs_reg, wide_docked_reg;
+reg wide_sel, wide_de_reg, wide_hs_reg, wide_vs_reg, wide_docked_reg, wide_gview_reg;
 reg [23:0] wide_rgb_reg;
 
 always_ff @(posedge clk_vid) begin
@@ -1354,6 +1424,7 @@ always_ff @(posedge clk_vid) begin
   wide_vs_reg     <= tv_vs;
   wide_rgb_reg    <= tv_rgb;
   wide_docked_reg <= tv_docked;
+  wide_gview_reg  <= wide_gview;
 end
 
 assign video_rgb_clock    = clk_vid;
@@ -1370,9 +1441,9 @@ assign lum = (21 * video_rgb_reg[23:16] + 72 * video_rgb_reg[15:8] + 7 * video_r
 
 always_comb begin
   if (wide_sel) begin
-    // WIDE HOOK: slot 2 = 320x288, slot 3 = 384x216 (slot index while DE is low)
+    // WIDE HOOK: slot 2 = 320x288, slot 3 = 384x216, slot 4 = 200x180 (slot index while DE is low)
     if (~wide_de_reg) begin
-      video_rgb[23:13] = wide_docked_reg ? 11'd3 : 11'd2;
+      video_rgb[23:13] = wide_gview_reg ? 11'd4 : wide_docked_reg ? 11'd3 : 11'd2;
       video_rgb[12:0]  = 0;
     end else begin
       video_rgb = bw_en ? {lum_w, lum_w, lum_w} : wide_rgb_reg;

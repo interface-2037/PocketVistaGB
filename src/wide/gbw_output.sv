@@ -29,6 +29,8 @@ module gbw_output (
   input  wire        docked_req,     // shape for the next frame
   input  wire [1:0]  view_size,      // 1 Medium, 2/3 Full (0 Native is handled outside)
   input  wire        lcd_on,         // synchronised to clk
+  input  wire        game_view,      // per-game view: 200x180 (slot 4), docked ignored
+  input  wire        gate,           // per-game: margins shown only while 1 (synchronised)
 
   // colour settings, as given to lcd.v
   input  wire        isGBC,
@@ -65,6 +67,9 @@ module gbw_output (
   // handheld / docked geometry
   localparam H_X0 = 64, H_W = 320, H_Y0 = 228, H_H = 288, H_M = 72, H_OX = 80;
   localparam D_X0 = 24, D_W = 384, D_Y0 = 264, D_H = 216, D_M = 36, D_OX = 112;
+  // per-game 200x180: 20 columns each side, 18 rows above/below; centre row 0
+  // stays on wide line 300 (282 + 18) like the other shapes
+  localparam G_X0 = 124, G_W = 200, G_Y0 = 282, G_H = 180, G_M = 18, G_OX = 20;
 
   // ---------------------------------------------------------------- counters
   reg [2:0] sub = 0;
@@ -90,14 +95,15 @@ module gbw_output (
     end else sub <= sub + 1'd1;
   end
 
-  always @(posedge clk) if (frame_start) docked <= docked_req;
+  reg gv = 1'b0;
+  always @(posedge clk) if (frame_start) begin docked <= docked_req & ~game_view; gv <= game_view; end
 
-  wire [8:0] X0 = docked ? D_X0[8:0] : H_X0[8:0];
-  wire [8:0] W  = docked ? D_W[8:0]  : H_W[8:0];
-  wire [9:0] Y0 = docked ? D_Y0[9:0] : H_Y0[9:0];
-  wire [9:0] HH = docked ? D_H[9:0]  : H_H[9:0];
-  wire [9:0] M  = docked ? D_M[9:0]  : H_M[9:0];
-  wire [7:0] OX = docked ? D_OX[7:0] : H_OX[7:0];
+  wire [8:0] X0 = gv ? G_X0[8:0] : docked ? D_X0[8:0] : H_X0[8:0];
+  wire [8:0] W  = gv ? G_W[8:0]  : docked ? D_W[8:0]  : H_W[8:0];
+  wire [9:0] Y0 = gv ? G_Y0[9:0] : docked ? D_Y0[9:0] : H_Y0[9:0];
+  wire [9:0] HH = gv ? G_H[9:0]  : docked ? D_H[9:0]  : H_H[9:0];
+  wire [9:0] M  = gv ? G_M[9:0]  : docked ? D_M[9:0]  : H_M[9:0];
+  wire [7:0] OX = gv ? G_OX[7:0] : docked ? D_OX[7:0] : H_OX[7:0];
 
   // ------------------------------------------- per-line values (at line start)
   reg        l_act;            // this line is inside the active rows
@@ -118,7 +124,7 @@ module gbw_output (
       l_crow  <= (y_now >= 0) && (y_now < 144);
       l_base  <= {y_now[7:0], 7'd0} + {2'd0, y_now[7:0], 5'd0};
       // Medium: handheld rows 36..251, docked all rows
-      l_vmask <= (view_size == 2'd1) && !docked && ((row_now < 10'd36) || (row_now >= 10'd252));
+      l_vmask <= (view_size == 2'd1) && !docked && !gv && ((row_now < 10'd36) || (row_now >= 10'd252));
 
       // ask for the next line's margin
       if ((ln_next >= Y0) && (ln_next < Y0 + HH)) begin
@@ -152,7 +158,7 @@ module gbw_output (
   wire [8:0] xc_now = xw_now - {1'b0, OX};          // centre x (valid when in range)
   wire       in_x   = (px >= X0) && (px < X0 + W);
   // Medium: handheld columns 40..279, docked 64..319
-  wire       vmask_x = (view_size == 2'd1) &&
+  wire       vmask_x = (view_size == 2'd1) && !gv &&
                        (docked ? ((xw_now < 9'd64) || (xw_now >= 9'd320))
                                : ((xw_now < 9'd40) || (xw_now >= 9'd280)));
 
@@ -176,7 +182,7 @@ module gbw_output (
       d_hs    <= a_hs;
       d_vs    <= a_vs;
       d_pix   <= a_centre ? vb_q : lb_q[14:0];
-      d_black <= ~a_de | a_vmask | (~a_centre & (lb_q[15] | ~lcd_on));
+      d_black <= ~a_de | a_vmask | (~a_centre & (lb_q[15] | ~lcd_on | ~gate));
     end
   end
 

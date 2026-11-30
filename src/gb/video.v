@@ -78,7 +78,10 @@ module video (
 
 	// WIDE HOOK: read-only taps for the wide-mode margin renderer
 	output [49:0]  wide_export,
-	output [511:0] wide_bgpd
+	output [511:0] wide_bgpd,
+	output [16:0]  wide_oam,      // {write strobe (with ce_cpu), address, data}
+	output [15:0]  wide_obp,      // {obp1, obp0}
+	output [511:0] wide_obpd
 );
 
 // savestates
@@ -1118,8 +1121,11 @@ genvar wide_i;
 generate
 	for (wide_i = 0; wide_i < 64; wide_i = wide_i + 1) begin : wide_bgpd_tap
 		assign wide_bgpd[8*wide_i +: 8] = bgpd[wide_i];
+		assign wide_obpd[8*wide_i +: 8] = obpd[wide_i];
 	end
 endgenerate
+assign wide_oam = {ce_cpu & oam_wr, oam_addr, oam_di};
+assign wide_obp = {obp1, obp0};
 
 assign lcd_data = lcd_data_out;
 assign lcd_data_gb = lcd_data_gb_out;

@@ -3,7 +3,7 @@
 // lines), random VRAM and centre picture. Dumps the second wide frame as the
 // scaler would sample it; frame_model.py checks it.
 module tb_frame;
-  parameter DOCKED = 0, VIEW = 2, ISGBC = 0, CGBM = 0, ORIG = 1;
+  parameter DOCKED = 0, VIEW = 2, ISGBC = 0, CGBM = 0, ORIG = 1, GAME = 0;
   reg clk_ram = 0, clk_sys = 0;
   always #7.45 clk_ram = ~clk_ram;                 // 67.1 MHz
   always @(posedge clk_ram) clk_sys <= ~clk_sys;   // 33.55 MHz, same PLL
@@ -24,6 +24,14 @@ module tb_frame;
     for (k = 0; k < 64; k = k + 1) bgpd_flat[8*k +: 8] = bgpd[k];
   end
   reg [7:0] lb2[0:1];
+  reg [7:0] oamr[0:159], obpr[0:1];
+  initial begin $readmemh("build/oam.hex", oamr); $readmemh("build/obp.hex", obpr); end
+  // OAM written once, during the first vblank, one byte per ce (like DMA)
+  reg oam_we = 0; reg [7:0] oam_addr = 0, oam_di = 0; integer on = 0;
+  always @(posedge clk_sys) begin
+    oam_we <= 0;
+    if (ce && gl == 146 && on < 160) begin oam_we <= 1; oam_addr <= on; oam_di <= oamr[on]; on <= on + 1; end
+  end
 
   // scripted PPU on clk_sys: 3648 clk_sys per GB line, 154 lines, ce every 8
   integer sc = 0, gl = 0; reg ce = 0;
@@ -52,6 +60,8 @@ module tb_frame;
   gbw_top dut (
     .clk_sys, .ce, .isGBC(ISGBC[0]), .isGBC_mode(CGBM[0]), .megaduck(1'b0), .lcd_on(1'b1),
     .ppu, .bgpd(bgpd_flat), .vram_addr(vaddr), .vram_q0(q0), .vram_q1(q1),
+    .game_view(GAME[0]), .hide_y0(1'b1), .gate(1'b1), .oam_we, .oam_addr, .oam_di,
+    .obp({obpr[1], obpr[0]}), .obpd(512'd0),
     .clk_ram, .sync_vs, .docked_req(DOCKED[0]), .view_size(VIEW[1:0]),
     .tint(1'b0), .originalcolors(ORIG[0]), .pal1(24'h0), .pal2(24'h0), .pal3(24'h0), .pal4(24'h0),
     .vb_addr, .vb_q, .frame_start(fs), .docked(dk), .de, .hs, .vs, .rgb);

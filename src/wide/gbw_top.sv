@@ -18,6 +18,16 @@ module gbw_top (
   input  wire [7:0]   vram_q0,
   input  wire [7:0]   vram_q1,
 
+  // per-game wide view (clk_sys; game_view and gate are synchronised here)
+  input  wire         game_view,       // 200x180, sprites and HUD
+  input  wire         hide_y0,
+  input  wire         gate,            // margins shown (game in a level)
+  input  wire         oam_we,          // OAM write tap (qualified with ce)
+  input  wire [7:0]   oam_addr,
+  input  wire [7:0]   oam_di,
+  input  wire [15:0]  obp,             // {obp1, obp0}
+  input  wire [511:0] obpd,            // video.v OBJ palette RAM
+
   // output side (clk_ram)
   input  wire         clk_ram,
   input  wire         sync_vs,
@@ -80,20 +90,41 @@ module gbw_top (
   reg         bank_r;
   always @(posedge clk_sys) if (start & ~busy) bank_r <= bank;
 
+  // OAM snapshot, taken when LY becomes 0
+  reg  [7:0] ly_d = 8'd0;
+  reg        oam_frame = 1'b0;
+  always @(posedge clk_sys) begin
+    ly_d      <= ly;
+    oam_frame <= (ly == 8'd0) && (ly_d != 8'd0);
+  end
+  wire [5:0]  oam_idx;
+  wire [31:0] oam_q;
+  gbw_oam_shadow oam_shadow (
+    .clk (clk_sys), .oam_we, .oam_addr, .oam_di, .frame_start (oam_frame),
+    .rd_idx (oam_idx), .rd_q (oam_q)
+  );
+
   gbw_bg_render render (
     .clk (clk_sys), .reset (1'b0), .start (start), .y (y_l), .width (w_l), .ox (ox_l), .busy,
     .isGBC, .isGBC_mode, .megaduck,
     .lt_addr, .lt_scx, .lt_scy, .lt_lcdc, .lt_bgp, .lt_ws, .lt_valid,
     .vram_addr, .vram_q0, .vram_q1, .bgpd_flat (bgpd),
+    .hud_en (game_view), .hud_y (10'sd154), .spr_en (game_view), .hide_y0,
+    .obp0 (obp[7:0]), .obp1 (obp[15:8]), .obpd_flat (obpd), .oam_idx, .oam_q,
     .lb_we, .lb_addr (lb_x), .lb_data
   );
 
-  // lcd_on into clk_ram
-  reg [2:0] lcd_on_s = 3'd0;
-  always @(posedge clk_ram) lcd_on_s <= {lcd_on_s[1:0], lcd_on};
+  // lcd_on, game_view and gate into clk_ram
+  reg [2:0] lcd_on_s = 3'd0, gview_s = 3'd0, gate_s = 3'd0;
+  always @(posedge clk_ram) begin
+    lcd_on_s <= {lcd_on_s[1:0], lcd_on};
+    gview_s  <= {gview_s[1:0], game_view};
+    gate_s   <= {gate_s[1:0], gate | ~game_view};
+  end
 
   gbw_output out (
     .clk (clk_ram), .sync_vs, .docked_req, .view_size, .lcd_on (lcd_on_s[2]),
+    .game_view (gview_s[2]), .gate (gate_s[2]),
     .isGBC, .tint, .originalcolors, .pal1, .pal2, .pal3, .pal4,
     .vb_addr, .vb_q,
     .lb_clk (clk_sys), .lb_we, .lb_waddr ({bank_r, lb_x}), .lb_wdata (lb_data),

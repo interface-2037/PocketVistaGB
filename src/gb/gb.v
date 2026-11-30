@@ -114,6 +114,11 @@ module gb (
 	// WIDE HOOK: read-only taps for the wide-mode renderer
 	output [49:0]  wide_export,
 	output [511:0] wide_bgpd,
+	output [16:0]  wide_oam,
+	output [15:0]  wide_obp,
+	output [511:0] wide_obpd,
+	input  [15:0]  wide_gate_addr,  // per-game: last value written to / read from this address
+	output reg [7:0] wide_gate_val,
 	output         wide_cgb_mode,
 	input  [12:0]  wide_vram_addr,
 	output [7:0]   wide_vram_q0,
@@ -713,10 +718,24 @@ video video (
 	.SaveStateBus_Dout (SaveStateBus_wired_or[4]),
 
 	.wide_export (wide_export),   // WIDE HOOK
-	.wide_bgpd   (wide_bgpd)      // WIDE HOOK
+	.wide_bgpd   (wide_bgpd),     // WIDE HOOK
+	.wide_oam    (wide_oam),      // WIDE HOOK
+	.wide_obp    (wide_obp),      // WIDE HOOK
+	.wide_obpd   (wide_obpd)      // WIDE HOOK
 );
 
 assign wide_cgb_mode = isGBC_mode; // WIDE HOOK
+
+// WIDE HOOK: watch one address (a per-game "in a level" state byte). Reads are
+// watched too, so the value is right again soon after a savestate load.
+initial wide_gate_val = 8'd0;
+always @(posedge clk_sys) begin
+	if (reset) wide_gate_val <= 8'd0;
+	else if (ce_cpu && cpu_addr == wide_gate_addr) begin
+		if (!cpu_wr_n) wide_gate_val <= cpu_do;
+		else if (!cpu_rd_n) wide_gate_val <= cpu_di;
+	end
+end
 
 // total 8k/16k (CGB) vram from $8000 to $9fff
 wire cpu_wr_vram = sel_vram && !cpu_wr_n && vram_cpu_allow;

@@ -46,7 +46,12 @@ module lcd
 	output     [7:0] r,
 	output     [7:0] g,
 	output     [7:0] b,
-	output           h_end
+	output           h_end,
+
+	// WIDE HOOK: while wide_rd_en is high the wide output stage reads the frame buffer
+	input            wide_rd_en,
+	input     [14:0] wide_rd_addr,
+	output    [14:0] wide_rd_q
 );
 
 reg [14:0] vbuffer_inptr;
@@ -251,7 +256,8 @@ end
 reg [14:0] pixel_reg;
 reg [7:0] shptr = 0;
 //always @(posedge clk_vid) pixel_reg <= vbuffer[{vbuffer_out_bank, vbuffer_outptr}];
-always @(posedge clk_vid) pixel_reg <= vbuffer[vbuffer_outptr];
+always @(posedge clk_vid) pixel_reg <= vbuffer[wide_rd_en ? wide_rd_addr : vbuffer_outptr]; // WIDE HOOK
+assign wide_rd_q = pixel_reg; // WIDE HOOK
 
 always @(posedge clk_vid) begin
 	if(ce_pix) begin

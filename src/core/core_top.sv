@@ -481,7 +481,7 @@ end
 
 reg [31:0] boot_settings = 32'h0;
 reg [31:0] run_settings  = 32'h0;
-reg [31:0] wide_settings = 32'h0; // WIDE HOOK: [1:0] video test mode
+reg [31:0] wide_settings = 32'h0; // WIDE HOOK: [1:0] view size, [3:2] shape
 logic [31:0] int_bridge_read_data;
 
 always_ff @(posedge clk_74a) begin
@@ -980,6 +980,15 @@ always_comb begin
 end
 
 // the gameboy itself
+// WIDE HOOK: taps between gb, lcd and the wide renderer
+wire [49:0]  wide_export;
+wire [511:0] wide_bgpd;
+wire         wide_cgb_mode;
+wire [12:0]  wide_vram_addr;
+wire [7:0]   wide_vram_q0, wide_vram_q1;
+wire [14:0]  wide_vb_addr, wide_vb_q;
+reg          wide_active = 1'b0; // wide output selected (changes at frame start)
+
 gb gb
 (
   .reset                  ( reset | ~loading_done   ),
@@ -1065,7 +1074,14 @@ gb gb
   .SAVE_out_rnw           ( ss_rnw                  ), // read = 1, write = 0
   .SAVE_out_ena           ( ss_req                  ), // one cycle high for each action
   .SAVE_out_be            ( ss_be                   ),            
-  .SAVE_out_done          ( ss_ack                  )  // should be one cycle high when write is done or read value is valid
+  .SAVE_out_done          ( ss_ack                  ), // should be one cycle high when write is done or read value is valid
+
+  .wide_export            ( wide_export             ), // WIDE HOOK
+  .wide_bgpd              ( wide_bgpd               ), // WIDE HOOK
+  .wide_cgb_mode          ( wide_cgb_mode           ), // WIDE HOOK
+  .wide_vram_addr         ( wide_vram_addr          ), // WIDE HOOK
+  .wide_vram_q0           ( wide_vram_q0            ), // WIDE HOOK
+  .wide_vram_q1           ( wide_vram_q1            )  // WIDE HOOK
 );
 
 // Sound
@@ -1141,8 +1157,13 @@ lcd lcd
   .ce_pix         ( ce_pix                  ),
   .h_cnt          ( h_cnt                   ),
   .v_cnt          ( v_cnt                   ),
-  .h_end          ( h_end                   )
+  .h_end          ( h_end                   ),
+
+  .wide_rd_en     ( wide_active             ), // WIDE HOOK
+  .wide_rd_addr   ( wide_vb_addr            ), // WIDE HOOK
+  .wide_rd_q      ( wide_vb_q               )  // WIDE HOOK
 );
+
 
 wire [1:0] joy_p54;
 wire [3:0] joy_do_sgb;
@@ -1233,40 +1254,57 @@ always_ff @(posedge clk_ram) begin
 end
 wire lcd_pix_fresh = (lcd_pix_age < 4'd5);
 
-// WIDE HOOK (test build): diagnostic wide frame, 320x288 (slot 2) or 384x216 (slot 3)
-logic [1:0] wide_mode_s;     // 0 Native, 1 Auto (dock), 2 Wide 320x288, 3 Wide 384x216
-logic       docked_s;
-logic [7:0] docked_count_s, docked_raw_s;
-synch_3 #(.WIDTH(2)) sw1 (wide_settings[1:0],    wide_mode_s,    clk_ram);
-synch_3              sw2 (osnotify_docked,       docked_s,       clk_ram);
-synch_3 #(.WIDTH(8)) sw3 (osnotify_docked_count, docked_count_s, clk_ram);
-synch_3 #(.WIDTH(8)) sw4 (osnotify_docked_raw,   docked_raw_s,   clk_ram);
+// WIDE HOOK: wide mode. Menu: wide_settings[1:0] view size (0 Native, 1 Medium,
+// 2 Full), [3:2] shape (0 Auto from the dock notification, 1 Handheld 320x288,
+// 2 TV 384x216). SGB palettes or border force Native (they only cover 160x144).
+logic [3:0] wide_set_s;
+logic       docked_s, sgb_pal_en_s;
+synch_3 #(.WIDTH(4)) sw1 (wide_settings[3:0], wide_set_s,   clk_ram);
+synch_3              sw2 (osnotify_docked,    docked_s,     clk_ram);
+synch_3              sw3 (sgb_pal_en,         sgb_pal_en_s, clk_ram);
 
-wire wide_req        = (wide_mode_s != 2'd0);
-wire wide_docked_req = (wide_mode_s == 2'd3) || (wide_mode_s == 2'd1 && docked_s);
+wire [1:0] view_size_s     = wide_set_s[1:0];
+wire [1:0] wide_shape_s    = wide_set_s[3:2];
+wire       wide_req        = (view_size_s != 2'd0) && !(sgb_border_en & sgb_en) && !sgb_pal_en_s;
+wire       wide_docked_req = (wide_shape_s == 2'd2) || (wide_shape_s == 2'd0 && docked_s);
 
 wire        tv_frame_start, tv_docked, tv_de, tv_hs, tv_vs;
 wire [23:0] tv_rgb;
 
-pvgb_test_video test_video (
-  .clk         ( clk_ram          ),
-  .sync_vs     ( video_vs_gb      ),
-  .docked_req  ( wide_docked_req  ),
-  .dock_state  ( docked_s         ),
-  .dock_count  ( docked_count_s   ),
-  .dock_raw    ( docked_raw_s     ),
-  .menu_mode   ( wide_mode_s      ),
-  .frame_start ( tv_frame_start   ),
-  .docked      ( tv_docked        ),
-  .de          ( tv_de            ),
-  .hs          ( tv_hs            ),
-  .vs          ( tv_vs            ),
-  .rgb         ( tv_rgb           )
+gbw_top wide (
+  .clk_sys        ( clk_sys              ),
+  .ce             ( ce_cpu               ),
+  .isGBC          ( isGBC                ),
+  .isGBC_mode     ( wide_cgb_mode        ),
+  .megaduck       ( 1'b0                 ),
+  .lcd_on         ( lcd_on               ),
+  .ppu            ( wide_export          ),
+  .bgpd           ( wide_bgpd            ),
+  .vram_addr      ( wide_vram_addr       ),
+  .vram_q0        ( wide_vram_q0         ),
+  .vram_q1        ( wide_vram_q1         ),
+  .clk_ram        ( clk_ram              ),
+  .sync_vs        ( video_vs_gb          ),
+  .docked_req     ( wide_docked_req      ),
+  .view_size      ( view_size_s          ),
+  .tint           ( |tint & ~bw_en       ),
+  .originalcolors ( originalcolors       ),
+  .pal1           ( palette[127:104]     ),
+  .pal2           ( palette[103:80]      ),
+  .pal3           ( palette[79:56]       ),
+  .pal4           ( palette[55:32]       ),
+  .vb_addr        ( wide_vb_addr         ),
+  .vb_q           ( wide_vb_q            ),
+  .frame_start    ( tv_frame_start       ),
+  .docked         ( tv_docked            ),
+  .de             ( tv_de                ),
+  .hs             ( tv_hs                ),
+  .vs             ( tv_vs                ),
+  .rgb            ( tv_rgb               )
 );
 
 // Output source is switched only at frame start (the LCD's vsync), so both
 // paths change over on a frame boundary.
-reg wide_active = 1'b0;
 always_ff @(posedge clk_ram) begin
   if (tv_frame_start) wide_active <= wide_req;
 end
@@ -1325,6 +1363,8 @@ assign video_hs           = wide_sel ? wide_hs_reg : video_hs_reg;
 assign video_vs           = wide_sel ? wide_vs_reg : video_vs_reg;
 assign video_skip         = wide_sel ? 1'b0        : video_skip_reg;
 
+wire [7:0] lum_w; // WIDE HOOK: same luminance for the wide path
+assign lum_w = (21 * wide_rgb_reg[23:16] + 72 * wide_rgb_reg[15:8] + 7 * wide_rgb_reg[7:0]) / 100;
 wire [7:0] lum;
 assign lum = (21 * video_rgb_reg[23:16] + 72 * video_rgb_reg[15:8] + 7 * video_rgb_reg[7:0]) / 100;
 
@@ -1335,7 +1375,7 @@ always_comb begin
       video_rgb[23:13] = wide_docked_reg ? 11'd3 : 11'd2;
       video_rgb[12:0]  = 0;
     end else begin
-      video_rgb = wide_rgb_reg;
+      video_rgb = bw_en ? {lum_w, lum_w, lum_w} : wide_rgb_reg;
     end
   end else if(~video_de_reg) begin
     if(sgb_border_en & sgb_en) begin

@@ -109,7 +109,15 @@ module gb (
 	output        SAVE_out_rnw,     // read = 1, write = 0
 	output        SAVE_out_ena,     // one cycle high for each action
 	output  [7:0] SAVE_out_be,     
-	input         SAVE_out_done    // should be one cycle high when write is done or read value is valid
+	input         SAVE_out_done,   // should be one cycle high when write is done or read value is valid
+
+	// WIDE HOOK: read-only taps for the wide-mode renderer
+	output [49:0]  wide_export,
+	output [511:0] wide_bgpd,
+	output         wide_cgb_mode,
+	input  [12:0]  wide_vram_addr,
+	output [7:0]   wide_vram_q0,
+	output [7:0]   wide_vram_q1
 );
 
 // savestates
@@ -702,8 +710,13 @@ video video (
 	.SaveStateBus_Adr  (SaveStateBus_Adr ),
 	.SaveStateBus_wren (SaveStateBus_wren),
 	.SaveStateBus_rst  (SaveStateBus_rst ),
-	.SaveStateBus_Dout (SaveStateBus_wired_or[4])
+	.SaveStateBus_Dout (SaveStateBus_wired_or[4]),
+
+	.wide_export (wide_export),   // WIDE HOOK
+	.wide_bgpd   (wide_bgpd)      // WIDE HOOK
 );
+
+assign wide_cgb_mode = isGBC_mode; // WIDE HOOK
 
 // total 8k/16k (CGB) vram from $8000 to $9fff
 wire cpu_wr_vram = sel_vram && !cpu_wr_n && vram_cpu_allow;
@@ -752,6 +765,22 @@ dpram #(13) vram1 (
 );
 
 assign Savestate_RAMReadData_VRAM = Savestate_RAMAddr[13] ? Savestate_RAMReadData_VRAM1 : Savestate_RAMReadData_VRAM0;
+
+// WIDE HOOK: copy of VRAM for the wide-mode renderer (same write signals as vram0/vram1)
+gbw_shadow_vram wide_shadow_vram (
+	.clk_cpu    (clk_cpu),
+	.vram_addr  (vram_addr),
+	.vram_di    (vram_di),
+	.vram_wren  (vram_wren),
+	.vram1_wren (vram1_wren),
+	.clk_sys    (clk_sys),
+	.ss_addr    (Savestate_RAMAddr[13:0]),
+	.ss_wren    (Savestate_RAMRWrEn[1]),
+	.ss_data    (Savestate_RAMWriteData),
+	.rd_addr    (wide_vram_addr),
+	.rd_q0      (wide_vram_q0),
+	.rd_q1      (wide_vram_q1)
+);
 
 //GBC VRAM banking
 

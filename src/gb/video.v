@@ -74,7 +74,11 @@ module video (
 	input  [9:0]  SaveStateBus_Adr, 
 	input         SaveStateBus_wren,
 	input         SaveStateBus_rst, 
-	output [63:0] SaveStateBus_Dout
+	output [63:0] SaveStateBus_Dout,
+
+	// WIDE HOOK: read-only taps for the wide-mode margin renderer
+	output [49:0]  wide_export,
+	output [511:0] wide_bgpd
 );
 
 // savestates
@@ -1107,6 +1111,15 @@ always @(posedge clk) begin
 		if (~lcd_on) lcd_data_out <= isGBC ? 15'h7FFF : 15'd0;
 	end
 end
+
+// WIDE HOOK: read-only taps (nothing here feeds back into the PPU)
+assign wide_export = {window_ena, mode3, wx, bgp, lcdc, scy, scx, ly};
+genvar wide_i;
+generate
+	for (wide_i = 0; wide_i < 64; wide_i = wide_i + 1) begin : wide_bgpd_tap
+		assign wide_bgpd[8*wide_i +: 8] = bgpd[wide_i];
+	end
+endgenerate
 
 assign lcd_data = lcd_data_out;
 assign lcd_data_gb = lcd_data_gb_out;

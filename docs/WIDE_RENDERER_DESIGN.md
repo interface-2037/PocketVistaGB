@@ -1,6 +1,6 @@
 # Wide Game Boy renderer: design
 
-Status: draft 1, 2026-11-30. Base: `budude2/openfpga-GBC` v1.4.0 (MiSTer Gameboy port, GPL).
+Status: draft 2, 2026-11-30 (output stage built; hardware video tests (a)-(d) passed). Base: `budude2/openfpga-GBC` v1.4.0 (MiSTer Gameboy port, GPL).
 Prototype RTL: `src/wide/`. Test: `sim/wide/run.sh` (Icarus Verilog + Python golden model).
 
 ## 1. Summary
@@ -58,11 +58,16 @@ The buildable source is **`budude2/openfpga-GBC`** (310 stars, last push 2026-04
 - Docked/handheld: new handler for host command 0x00B2 in `core_bridge_cmd.v` (none today).
   Fallback: a menu option.
 
-**Frame phase (no tearing in the centre).** The GB writes row r of the centre at GB line r.
-The wide output reads a row every half GB line. Reading row 0 starts at GB line 73, so every
-row is read after it is written and long before the next frame overwrites it. Top margin rows
-(handheld 72, docked 36) are output just before that, bottom rows just after; they need line 0
-and line 143 registers, which are ready by then.
+**Frame phase (no tearing in the centre).** A wide line is 2128 clk_ram = 0.292 GB lines,
+so the wide output reads the centre about 3.4 times faster than the PPU draws it, and the
+read has to start late. lcd.v's vsync (its line 37 of 264) comes at GB line 21.6. The
+active rows start at wide line 228 (handheld) or 264 (docked), so centre row 0 is shown on
+wide line 300 in both shapes: GB line 109. Row 143 is read at GB line 151, 7 lines after the
+PPU drew it, and no row is read before it is drawn or after the next frame overwrites it.
+`sim/wide/tb_frame.sv` measures this (lag 7 to 109 GB lines). Cost: the top of the picture
+is about 48 GB lines (5 ms) later than in Native. vsync stays at wide line 0 as in the
+tested build; only the active rows moved (from line 120 in the test build). That position
+has not been seen on hardware yet.
 
 ## 5. View size (menu, persisted)
 
@@ -127,17 +132,17 @@ New (all in `src/wide/`, so upstream merges stay easy):
 |---|---|---|
 | `gbw_bg_render.sv` | margin BG renderer | written, passes golden-model test |
 | `gbw_line_regs.sv` | per-line register table | written, not yet simulated with the PPU |
-| `gbw_shadow_vram.sv` | 2 x 8 KB VRAM mirror (write side on `clk_cpu`, the same gated clock as the real VRAM, so it stores exactly what VRAM stores) | to do |
-| `gbw_output.sv` | wide timing, centre/margin mux, view mask, colour | to do, after hardware test (a)-(c) |
+| `gbw_shadow_vram.sv` | 2 x 8 KB VRAM mirror (write side on `clk_cpu`, the same gated clock as the real VRAM, so it stores exactly what VRAM stores) | written (wraps the core's `dpram`) |
+| `gbw_output.sv` | wide timing, centre/margin mux, view mask, colour | written, passes whole-frame test |
 | `gbw_sprites.sv` | phase B sprite edge completion | to do |
-| `gbw_top.sv` | wrapper | to do |
+| `gbw_top.sv` | wrapper: line table, renderer, request crossing, output | written, passes whole-frame test |
 
 Hooks in upstream files (small, marked `// WIDE HOOK`):
 
 | File | Change |
 |---|---|
-| `video.v` | one read-only export bundle (ly, mode3, window_ena, SCX, SCY, LCDC, BGP, WX, OAM write strobe/addr/data) and the 64 BG palette bytes as a flat bus |
-| `gb.v` | pass the bundle out; tap the VRAM write port (addr, data, wren x2) and savestate VRAM/OAM writes |
+| `video.v` | one read-only export bundle (ly, mode3, window_ena, SCX, SCY, LCDC, BGP, WX) and the 64 BG palette bytes as a flat bus (OAM taps come with phase B) |
+| `gb.v` | pass the bundle out; instantiate the shadow VRAM on the real VRAM's write signals and savestate VRAM writes |
 | `lcd.v` | the vbuffer read address comes from the wide output while wide mode is on |
 | `core_top.sv` | instantiate `gbw_top`, 13.42 MHz rgb clock, video mux, slot select, menu bits |
 | `core_bridge_cmd.v` | 0x00B2 docked notification |
@@ -170,9 +175,19 @@ write pointer never passes 23,040, so use it only if the budget runs out (e.g. f
 - Raster splits done with SCX/SCY (not the window) are extended as if they were scenery.
 - Per-line GBC palette changes use the current palette, not the one at draw time.
 
-## 12. Hardware tests needed before `gbw_output`
+## 12. Tests
+
+- `sim/wide/run.sh`: margin renderer against the Python model, 1,600 random lines.
+- `sim/wide/run_frame.sh`: whole wide frames from `gbw_top` with a scripted PPU (per-line
+  scroll, a part-width window, a full-width bottom HUD), checked pixel for pixel against
+  `frame_model.py` in 5 configurations (handheld/docked, Medium/Full, DMG/GBC, colour LUT),
+  plus the frame phase. Planted bugs in the LUT timing, centre bounds, row phase and line
+  buffer bank all fail it.
+- Not covered by simulation: the hooks inside `gb.v`, `video.v`, `core_top.sv` (checked for
+  syntax only, the full core has VHDL parts), the real PPU's mode-3 timing, Quartus timing.
+
+Hardware video tests, all passed on 2026-11-30 (wide-video-test build c6a28d6):
 
 (a) 13.4218 MHz rgb clock, 2128 x 528 timing, 320x288 slot. (b) Native 160x144 sent at 13.42
 MHz with `video_skip`. (c) Runtime switch between slots 0, 2 and 3. (d) 0x00B2 docked
-notification on dock/undock. One throwaway diagnostic build can cover all four (test pattern
-in the wide frame, mode shown as a colour), as in `pocket-learnings.md` section 5.
+notification on dock/undock. Also 384x216 on a TV.

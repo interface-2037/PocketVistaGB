@@ -2,12 +2,14 @@
   "core": {
     "magic": "APF_VER_1",
     "metadata": {
-      "platform_ids": ["gbc"],
+      "platform_ids": [
+        "gbc"
+      ],
       "shortname": "PVGBTest",
-      "description": "PocketVistaGB video test build (throwaway)",
+      "description": "PocketVistaGB wide renderer prototype (test build)",
       "author": "interface2037",
       "url": "https://github.com/interface-2037/PocketVistaGB",
-      "version": "0.0.1",
+      "version": "0.2.0",
       "date_release": "2026-11-30"
     },
     "framework": {

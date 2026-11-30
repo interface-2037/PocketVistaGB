@@ -21,7 +21,7 @@ module gbw_line_regs (
   output logic [7:0] rd_scx, rd_scy, rd_lcdc, rd_bgp, rd_ws,
   output logic       rd_valid
 );
-  logic [40:0] table_mem [0:143];
+  logic [39:0] table_mem [0:143];
   logic        valid_mem [0:143];
   logic        mode3_d, win_d, win_seen;
   logic [7:0]  cap_scx, cap_scy, cap_lcdc, cap_bgp, cap_ws;
@@ -43,18 +43,18 @@ module gbw_line_regs (
         win_seen <= 1'b1;
       end
       if (~mode3 & mode3_d & ly < 8'd144) begin   // mode 3 ends: commit
-        table_mem[ly] <= {1'b1, cap_scx, cap_scy, cap_lcdc, cap_bgp, cap_ws};
+        table_mem[ly] <= {cap_scx, cap_scy, cap_lcdc, cap_bgp, cap_ws};
         valid_mem[ly] <= lcd_on;
       end
     end
   end
 
-  logic [40:0] q;
+  logic [39:0] q;
   logic        qv;
   always_ff @(posedge clk) begin
     q  <= table_mem[rd_addr];
     qv <= valid_mem[rd_addr];
   end
-  assign {rd_scx, rd_scy, rd_lcdc, rd_bgp, rd_ws} = q[39:0];
-  assign rd_valid = qv & q[40];
+  assign {rd_scx, rd_scy, rd_lcdc, rd_bgp, rd_ws} = q;
+  assign rd_valid = qv;
 endmodule

@@ -1,3 +1,5 @@
-PocketVistaGB video test build. Not a release.
+PocketVistaGB wide renderer prototype (test build). Not a release.
 Based on budude2's openFPGA GBC core (GPL-3.0), itself ported from the MiSTer Gameboy core.
-Menu > Video test: Native, Auto (follows dock), Wide 320x288, Wide 384x216.
+Menu > View size: Native (original picture), Medium, Full.
+Menu > Screen shape: Auto (follows the dock), Handheld 10:9 (320x288), TV 16:9 (384x216).
+The extra area shows scenery only; sprites and the HUD stay inside the original screen.
